@@ -1,0 +1,5 @@
+**/.git
+**/.DS_Store
+brisk/.idea
+brisk/.env
+brisk/.env.*

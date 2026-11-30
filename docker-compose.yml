@@ -1,0 +1,94 @@
+x-brisk-environment: &brisk-environment
+  DB_HOST: "${DB_HOST:?Set DB_HOST in .env}"
+  DB_PORT: "${DB_PORT:?Set DB_PORT in .env}"
+  DB_NAME: "${DB_NAME:?Set DB_NAME in .env}"
+  DB_USER: "${DB_USER:?Set DB_USER in .env}"
+  DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+  BRISK_CRYPT_KEY: ${BRISK_CRYPT_KEY:?Set BRISK_CRYPT_KEY in .env}
+  BRISK_ALARM_PASSWORD: ${BRISK_ALARM_PASSWORD:?Set BRISK_ALARM_PASSWORD in .env}
+  BRISK_ADMIN_LOGIN: "${BRISK_ADMIN_LOGIN:-}"
+  BRISK_ADMIN_PASSWORD: "${BRISK_ADMIN_PASSWORD:-}"
+  BRISK_ADMIN_EMAIL: "${BRISK_ADMIN_EMAIL:-}"
+
+services:
+  db:
+    build:
+      context: ..
+      dockerfile: brisk/docker/db.Dockerfile
+    command: ["postgres", "-p", "${DB_PORT:?Set DB_PORT in .env}"]
+    environment:
+      POSTGRES_DB: "${DB_NAME:?Set DB_NAME in .env}"
+      POSTGRES_USER: "${DB_USER:?Set DB_USER in .env}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+      PGPORT: "${DB_PORT:?Set DB_PORT in .env}"
+      PFX: bsk_
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:${DB_PORT:?Set DB_PORT in .env}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -p "$${PGPORT}"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  php:
+    build:
+      context: ..
+      dockerfile: brisk/docker/php.Dockerfile
+    command:
+      - sh
+      - -c
+      - >-
+        php /opt/brisk/docker/prepare-config.php /var/www/html/Etc/brisk_spu.conf.pho &&
+        php /opt/brisk/docker/ensure-admin.php /var/www/html/Etc/brisk_spu.conf.pho &&
+        unset DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BRISK_CRYPT_KEY BRISK_ALARM_PASSWORD BRISK_ADMIN_LOGIN BRISK_ADMIN_PASSWORD BRISK_ADMIN_EMAIL &&
+        exec php-fpm -F
+    environment: *brisk-environment
+    volumes:
+      - brisk-web:/var/www/html
+      - brisk-state:/var/lib/brisk
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  daemon:
+    build:
+      context: ..
+      dockerfile: brisk/docker/php.Dockerfile
+    command: ["php", "/var/www/html/brisk/spush/brisk-spush.php", "-d"]
+    working_dir: /var/www/html/brisk/spush
+    volumes:
+      - brisk-web:/var/www/html
+      - brisk-state:/var/lib/brisk
+    depends_on:
+      php:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.28-alpine
+    ports:
+      - "127.0.0.1:8081:80"
+    volumes:
+      - brisk-web:/var/www/html:ro
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/brisk-daemon.inc:/etc/nginx/brisk-daemon.inc:ro
+    depends_on:
+      php:
+        condition: service_healthy
+      daemon:
+        condition: service_started
+
+volumes:
+  postgres-data:
+  brisk-web:
+  brisk-state:
