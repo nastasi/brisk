@@ -1,5 +1,8 @@
 FROM php:8.4-fpm-bookworm
 
+ARG BRISK_PLAYERS_N=5
+ARG BRISK_CARD_HAND=8
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
@@ -22,6 +25,8 @@ RUN mkdir -p \
         /var/lib/brisk/proxy/brisk \
     && cd /opt/brisk \
     && ./INSTALL.sh \
+        -n "${BRISK_PLAYERS_N}" \
+        -c "${BRISK_CARD_HAND}" \
         -w /var/www/html/brisk \
         -k /var/lib/brisk/ftok/brisk \
         -l /var/lib/brisk/legal \
@@ -30,5 +35,12 @@ RUN mkdir -p \
         -P /brisk/ \
         -m full \
         -S nginx
+
+RUN pecl install xdebug \
+    && docker-php-ext-enable xdebug \
+    && printf '\nenv[XDEBUG_MODE] = $XDEBUG_MODE\nenv[XDEBUG_CONFIG] = $XDEBUG_CONFIG\nenv[PHP_IDE_CONFIG] = $PHP_IDE_CONFIG\n' \
+        >> /usr/local/etc/php-fpm.d/www.conf
+
+COPY brisk/docker/xdebug.ini /usr/local/etc/php/conf.d/zz-xdebug.ini
 
 WORKDIR /var/www/html/brisk/spush

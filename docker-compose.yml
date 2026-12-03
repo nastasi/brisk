@@ -6,9 +6,15 @@ x-brisk-environment: &brisk-environment
   DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
   BRISK_CRYPT_KEY: ${BRISK_CRYPT_KEY:?Set BRISK_CRYPT_KEY in .env}
   BRISK_ALARM_PASSWORD: ${BRISK_ALARM_PASSWORD:?Set BRISK_ALARM_PASSWORD in .env}
+  BRISK_PLAYERS_N: "${BRISK_PLAYERS_N:-5}"
+  BRISK_CARD_HAND: "${BRISK_CARD_HAND:-8}"
   BRISK_ADMIN_LOGIN: "${BRISK_ADMIN_LOGIN:-}"
   BRISK_ADMIN_PASSWORD: "${BRISK_ADMIN_PASSWORD:-}"
   BRISK_ADMIN_EMAIL: "${BRISK_ADMIN_EMAIL:-}"
+
+x-brisk-build-args: &brisk-build-args
+  BRISK_PLAYERS_N: "${BRISK_PLAYERS_N:-5}"
+  BRISK_CARD_HAND: "${BRISK_CARD_HAND:-8}"
 
 services:
   db:
@@ -38,18 +44,28 @@ services:
     build:
       context: ..
       dockerfile: brisk/docker/php.Dockerfile
+      args: *brisk-build-args
     command:
       - sh
       - -c
       - >-
+        cd /opt/brisk &&
+        ./INSTALL.sh -W -n "$$BRISK_PLAYERS_N" -c "$$BRISK_CARD_HAND"
+        -w /var/www/html/brisk -k /var/lib/brisk/ftok/brisk
+        -l /var/lib/brisk/legal -y /var/lib/brisk/proxy/brisk
+        -U tcp://daemon:8090 -P /brisk/ -m full -S nginx &&
         php /opt/brisk/docker/prepare-config.php /var/www/html/Etc/brisk_spu.conf.pho &&
         php /opt/brisk/docker/ensure-admin.php /var/www/html/Etc/brisk_spu.conf.pho &&
-        unset DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BRISK_CRYPT_KEY BRISK_ALARM_PASSWORD BRISK_ADMIN_LOGIN BRISK_ADMIN_PASSWORD BRISK_ADMIN_EMAIL &&
+        unset DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BRISK_CRYPT_KEY BRISK_ALARM_PASSWORD BRISK_PLAYERS_N BRISK_CARD_HAND BRISK_ADMIN_LOGIN BRISK_ADMIN_PASSWORD BRISK_ADMIN_EMAIL &&
         exec php-fpm -F
-    environment: *brisk-environment
     volumes:
       - brisk-web:/var/www/html
       - brisk-state:/var/lib/brisk
+    environment:
+      <<: *brisk-environment
+      XDEBUG_MODE: "${XDEBUG_MODE:-off}"
+      XDEBUG_CONFIG: "client_host=host.docker.internal client_port=9003"
+      PHP_IDE_CONFIG: "serverName=brisk-docker"
     depends_on:
       db:
         condition: service_healthy
@@ -63,6 +79,7 @@ services:
     build:
       context: ..
       dockerfile: brisk/docker/php.Dockerfile
+      args: *brisk-build-args
     command: ["php", "/var/www/html/brisk/spush/brisk-spush.php", "-d"]
     working_dir: /var/www/html/brisk/spush
     volumes:
@@ -75,9 +92,12 @@ services:
         condition: service_healthy
 
   nginx:
-    image: nginx:1.28-alpine
+    build:
+      context: ..
+      dockerfile: brisk/docker/nginx.Dockerfile
     ports:
       - "127.0.0.1:8081:80"
+      - "127.0.0.1:8444:443"
     volumes:
       - brisk-web:/var/www/html:ro
       - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
