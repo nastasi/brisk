@@ -1508,7 +1508,7 @@ class Sac_a_push {
         // "cmd" => "userauth", "sess" => 'xxxxxxxxxxx', 'private' => 'it_must_be_correct',
         //           'the_end' => 'true' );
         // cmd=userauth&sess=52d796ac08c47&private=yourpasswd192.168.122.152d796ac08c47&the_end=true
-        // the reply: val=200, desc=the role ("admin" or "moder"), login=the user
+        // the reply: val=200, login=the user, flags=the flags of the user (USER_FLAG_TY_*)
         if ($cmd['cmd'] == 'userauth') {
             if (!isset($cmd['sess']) || !isset($cmd['private'])) {
                 return cmd_return(401, 'malformed cmd');
@@ -1527,26 +1527,21 @@ class Sac_a_push {
                 return cmd_return(403, 'denied');
             }
 
-            if (($user->flags & USER_FLAG_TY_ADMIN) != 0x00) {
-                $role = 'admin';
-            }
-            else if ($user->is_moder()) {
-                $role = 'moder';
-            }
-            else {
+            if (($user->flags & USER_FLAG_TY_ADMIN) == 0x00 && !$user->is_moder()) {
                 fprintf(STDERR, "DIRECT: userauth refused: [%s] from [%s] is not an admin or a moderator\n",
                         $user->name, $user->ip);
                 return cmd_return(403, 'denied');
             }
 
             if (!hash_equals(md5($G_alarm_passwd.$user->ip.$user->sess), (string)$cmd['private'])) {
-                fprintf(STDERR, "DIRECT: userauth refused: wrong hash for %s [%s] from [%s]\n",
-                        $role, $user->name, $user->ip);
+                fprintf(STDERR, "DIRECT: userauth refused: wrong hash for [%s] from [%s]\n",
+                        $user->name, $user->ip);
                 return cmd_return(403, 'denied');
             }
 
-            $ret = cmd_return(200, $role);
+            $ret = cmd_return(200, 'success');
             $ret['login'] = $user->name;
+            $ret['flags'] = $user->flags;
             return $ret;
         }
 

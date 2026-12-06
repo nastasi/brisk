@@ -198,9 +198,9 @@ function auth_ask($cmd)
     return ($ret);
 }
 
-/* "admin" or "moder", as userauth tells: an admin (USER_FLAG_TY_ADMIN) or
-   a user with USER_FLAG_TY_MODER (bin/users_manage.sh moder <user>), with
-   its own session; FALSE for the others.
+/* the flags of the user, as userauth gives them back: an admin
+   (USER_FLAG_TY_ADMIN) or a user with USER_FLAG_TY_MODER (bin/users_manage.sh
+   moder <user>), with its own session; FALSE for the others.
    $G_umgmt_who: who is acting, for the log of the actions */
 $G_umgmt_who = "";
 
@@ -217,14 +217,15 @@ function check_auth()
     $private = md5($G_alarm_passwd.$remote_ip.$sess);
     $res = auth_ask(array("cmd" => "userauth", "sess" => $sess, "private" => $private,
                           "the_end" => "true"));
-    if ($res == FALSE || $res['val'] != 200 || !isset($res['desc']) || !isset($res['login'])) {
+    if ($res == FALSE || $res['val'] != 200 || !isset($res['flags']) || !isset($res['login'])) {
         return (FALSE);
     }
-    if ($res['desc'] != "admin" && $res['desc'] != "moder") {
+    $flags = (int)$res['flags'];
+    if (($flags & (USER_FLAG_TY_ADMIN | USER_FLAG_TY_MODER)) == 0x00) {
         return (FALSE);
     }
     $G_umgmt_who = $res['login'];
-    return ($res['desc']);
+    return ($flags);
 }
 
 /* every action of the page, with who did it: LEGAL_PATH/usermgmt.log
@@ -284,9 +285,9 @@ function umgmt_txt($key)
 }
 
 /* the moderators do not delete: deleting frees the e-mail */
-function umgmt_admin_only($role, &$status)
+function umgmt_admin_only($flags, &$status)
 {
-    if ($role == "admin")
+    if ($flags & USER_FLAG_TY_ADMIN)
         return (TRUE);
     $status .= eschtml(umgmt_txt('mg_admin_only')) . "<br>";
     return (FALSE);
@@ -331,12 +332,12 @@ function main() {
     $curtime = time();
     $status = "";
 
-    if (($role = check_auth()) == FALSE) {
+    if (($flags = check_auth()) === FALSE) {
         echo "Authentication failed";
         exit;
     }
     $who_line = sprintf("<p>" . umgmt_txt('mg_logged') . "</p>", eschtml($G_umgmt_who),
-                        ($role == "moder" ? umgmt_txt('mg_moder') : ""));
+                        (!($flags & USER_FLAG_TY_ADMIN) ? umgmt_txt('mg_moder') : ""));
 
     $nocheck = FALSE;
     if (isset($_GET['f_nocheck'])) {
@@ -345,7 +346,7 @@ function main() {
 
     if (isset($_GET['do']) && $_GET['do'] == 'newuser') {
         /* the users imported by hand are a matter of the administrator */
-        if ($role != "admin") {
+        if (!($flags & USER_FLAG_TY_ADMIN)) {
             echo "Only the administrator can manage the imported users.";
             exit;
         }
@@ -591,7 +592,7 @@ SELECT usr.*, guar.login AS guar_login
         if (isset($_POST['f_resend'])) {
             $action = "resend";
         }
-        else if (isset($_POST['f_delete']) && umgmt_admin_only($role, $status)) {
+        else if (isset($_POST['f_delete']) && umgmt_admin_only($flags, $status)) {
             $action = "delete";
         }
         else {
@@ -898,7 +899,7 @@ SELECT usr.*, guar.login AS guar_login
 
                     /* a moderator refuses the requested nickname, he does not delete */
                     if ($usr_obj->nick_tmp === NULL
-                        && umgmt_admin_only($role, $status) == FALSE) {
+                        && umgmt_admin_only($flags, $status) == FALSE) {
                         $res = TRUE;
                         break;
                     }
@@ -1009,14 +1010,14 @@ Saluti e buone partite, mop.', $usr_obj->login);
                     break;
                 }
                 if ($usr_obj->nick_tmp === NULL) {
-                    if ($role == "admin")
+                    if ($flags & USER_FLAG_TY_ADMIN)
                         printf("Registration %s for login %s deleted<br>\n", $usr_obj->code, eschtml($usr_obj->login));
                 }
                 else
                     printf("%s<br>\n", eschtml(sprintf(umgmt_txt('mg_refused_ok'), $usr_obj->login, $usr_obj->nick_tmp)));
             }
         }
-        else if ($action == "ban" && $role == "moder" && umgmt_checked_count() > 1
+        else if ($action == "ban" && !($flags & USER_FLAG_TY_ADMIN) && umgmt_checked_count() > 1
                  && umgmt_moder_passwd_ok() == FALSE) {
             echo eschtml(umgmt_txt('mg_banpass_need')) . "<br>";
         }
@@ -1088,7 +1089,7 @@ SELECT usr.*, guar.login AS guar_login
                 /* a moderator sees only the domain of the e-mail: enough to spot
                    the odd ones, without the address of the player */
                 $email = $usr_obj->email;
-                if ($role != "admin")
+                if (!($flags & USER_FLAG_TY_ADMIN))
                     $email = (($at_pos = strrpos($email, "@")) === FALSE ? "..." : "..." . substr($email, $at_pos));
                 $is_ref = ($usr_obj->disa_reas == USER_DIS_REA_NU_NICKREF);
                 /* the buttons of a row name the player: one tap must not act on the wrong one */
@@ -1100,14 +1101,14 @@ SELECT usr.*, guar.login AS guar_login
                                       $usr_obj->code,
                                       ($usr_obj->nick_tmp !== NULL ? sprintf(" onclick=\"return umgmt_reason(this.form, %s);\"",
                                                                              htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_reason_one'), $usr_obj->login)), ENT_QUOTES)) : ""),
-                                      eschtml(umgmt_txt($role == "admin" ? 'mg_delete' : 'mg_refuse')));
+                                      eschtml(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_delete' : 'mg_refuse')));
                 $btn_ban = sprintf("<button type=\"submit\" name=\"f_row\" value=\"ban_%d\" onclick=\"return confirm(%s);\">%s</button>",
                                    $usr_obj->code,
                                    htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_ban_ask'), $usr_obj->login)), ENT_QUOTES),
                                    eschtml(umgmt_txt('mg_ban')));
                 /* the administrator works from the PC and asked for no confirmations:
                    they stay for the moderators only */
-                if ($role == "admin") {
+                if ($flags & USER_FLAG_TY_ADMIN) {
                     $btn_accept = preg_replace('/ onclick="return confirm\([^"]*\);"/', '', $btn_accept);
                     $btn_ban = preg_replace('/ onclick="return confirm\([^"]*\);"/', '', $btn_ban);
                 }
@@ -1115,7 +1116,7 @@ SELECT usr.*, guar.login AS guar_login
                     /* refused nickname: nothing to accept until the player asks another one */
                     $row_btns = $btn_ban;
                 }
-                else if ($role != "admin" && $usr_obj->nick_tmp === NULL) {
+                else if (!($flags & USER_FLAG_TY_ADMIN) && $usr_obj->nick_tmp === NULL) {
                     /* a moderator does not delete: on an account without a temporary
                        nickname there is no nickname to refuse, so no button for it */
                     $row_btns = $btn_accept . " " . $btn_ban;
@@ -1131,7 +1132,7 @@ SELECT usr.*, guar.login AS guar_login
                                       ($is_ref ? "" : sprintf("<input name=\"f_newuser%d\" type=\"checkbox\"%s %s>",
                                                                $usr_obj->code,
                                                                ($usr_obj->nick_tmp !== NULL ? " data-tmp=\"1\"" : ""),
-                                                               (($nocheck || $role != "admin") ? "" : "CHECKED"))),
+                                                               (($nocheck || !($flags & USER_FLAG_TY_ADMIN)) ? "" : "CHECKED"))),
                                       ($is_ref ? "<s>" . eschtml($usr_obj->login) . "</s><br><small>" . eschtml(umgmt_txt('mg_refused')) . "</small>"
                                        : eschtml($usr_obj->login)),
                                       ($usr_obj->nick_tmp !== NULL ? eschtml($usr_obj->nick_tmp) . "*" : ""),
@@ -1163,7 +1164,7 @@ SELECT usr.*, guar.login AS guar_login
                   <script>
                   /* the buttons at the bottom act on the checked rows: say how many */
                   /* confirmations and the question of the reason: for the moderators only */
-                  var umgmt_ask = <?php echo ($role == "admin" ? "false" : "true"); ?>;
+                  var umgmt_ask = <?php echo (($flags & USER_FLAG_TY_ADMIN) ? "false" : "true"); ?>;
                   function umgmt_n_checked() {
                       return document.querySelectorAll('input[type=checkbox][name^=f_newuser]:checked').length;
                   }
@@ -1212,11 +1213,11 @@ SELECT usr.*, guar.login AS guar_login
                   <?php echo eschtml(umgmt_txt('mg_checked')); ?>
                   <input type="submit" name="f_accept" value="<?php echo eschtml(umgmt_txt('mg_accept')); ?>"
                          onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_accept')), ENT_QUOTES); ?>);">
-                  <input type="submit" name="f_delete" value="<?php echo eschtml(umgmt_txt($role == "admin" ? 'mg_delete' : 'mg_refuse')); ?>"
-                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt($role == "admin" ? 'mg_bulk_delete' : 'mg_bulk_refuse')), ENT_QUOTES); ?>) && umgmt_reason(this.form);">
+                  <input type="submit" name="f_delete" value="<?php echo eschtml(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_delete' : 'mg_refuse')); ?>"
+                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_bulk_delete' : 'mg_bulk_refuse')), ENT_QUOTES); ?>) && umgmt_reason(this.form);">
                   <input type="submit" name="f_ban" value="<?php echo eschtml(umgmt_txt('mg_ban')); ?>"
                          onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_ban')), ENT_QUOTES); ?>);">
-                  <?php if ($role == "moder") { ?>
+                  <?php if (!($flags & USER_FLAG_TY_ADMIN)) { ?>
                   <br><?php echo eschtml(umgmt_txt('mg_banpass')); ?> <input type="password" name="f_banpass" autocomplete="current-password">
                   <?php } ?>
                   </form>
