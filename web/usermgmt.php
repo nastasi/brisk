@@ -217,7 +217,7 @@ function check_auth()
     $private = md5($G_alarm_passwd.$remote_ip.$sess);
     $res = auth_ask(array("cmd" => "userauth", "sess" => $sess, "private" => $private,
                           "the_end" => "true"));
-    if ($res == FALSE || $res['val'] != 200 || !isset($res['flags']) || !isset($res['login'])) {
+    if ($res == FALSE || $res['val'] != 200) {
         return (FALSE);
     }
     $flags = (int)$res['flags'];

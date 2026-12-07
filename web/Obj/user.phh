@@ -391,9 +391,24 @@ class User {
       return ($this->flags & USER_FLAG_AUTH);
   }
 
+  function is_cert()
+  {
+      return ($this->flags & USER_FLAG_TY_CERT);
+  }
+
   function is_moder()
   {
-      return (($this->flags & USER_FLAG_AUTH) && ($this->flags & USER_FLAG_TY_MODER));
+      return ($this->flags & USER_FLAG_TY_MODER);
+  }
+
+  function is_admin()
+  {
+      return ($this->flags & USER_FLAG_TY_ADMIN);
+  }
+
+  function is_moder_or_admin()
+  {
+      return ($this->flags & (USER_FLAG_TY_MODER | USER_FLAG_TY_ADMIN));
   }
 
   /* the name for the logs: the login, and the name the others see when it
@@ -404,11 +419,6 @@ class User {
       if ((string)$this->login == "" || strcasecmp($this->login, $this->name) == 0)
           return ($this->name);
       return (sprintf("%s(%s)", $this->login, $this->name));
-  }
-
-  function is_cert()
-  {
-      return (($this->flags & USER_FLAG_AUTH) && ($this->flags & USER_FLAG_TY_CERT));
   }
 
   function is_empty()

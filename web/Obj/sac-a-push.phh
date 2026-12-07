@@ -1527,7 +1527,7 @@ class Sac_a_push {
                 return cmd_return(403, 'denied');
             }
 
-            if (($user->flags & USER_FLAG_TY_ADMIN) == 0x00 && !$user->is_moder()) {
+            if (!$user->is_moder_or_admin()) {
                 fprintf(STDERR, "DIRECT: userauth refused: [%s] from [%s] is not an admin or a moderator\n",
                         $user->name, $user->ip);
                 return cmd_return(403, 'denied');
