@@ -115,10 +115,12 @@ Benvenuto e buone partite, mop.<br>',
                                                  'en' => 'Checked players: %n. Refuse their nicknames?'),
                       'mg_bulk_ban'    => array( 'it' => 'Giocatori selezionati: %n. Rifiutarli e bloccarli (account disattivato, email non più usabile)?',
                                                  'en' => 'Checked players: %n. Refuse and block them (account disabled, e-mail not usable again)?'),
-                      'mg_banpass'     => array( 'it' => 'Per bloccare più giocatori insieme: la tua password',
-                                                 'en' => 'To block more than one player at once: your password'),
-                      'mg_banpass_need' => array( 'it' => 'Per bloccare più giocatori insieme scrivi la tua password.',
-                                                  'en' => 'To block more than one player at once, write your password.'),
+                      'mg_ban_sure'    => array( 'it' => "Stai per rifiutare e bloccare %n giocatori:\n%s\n\nPer confermare scrivi: %w",
+                                                 'en' => "You are going to refuse and block %n players:\n%s\n\nTo confirm write: %w"),
+                      'mg_ban_word'    => array( 'it' => 'Sono sicuro',
+                                                 'en' => 'I am sure'),
+                      'mg_no_tmp'      => array( 'it' => 'Nessuna azione per %s: non ha un nome da rifiutare.',
+                                                 'en' => 'Nothing done for %s: it has no nickname to refuse.'),
                       'mg_admin_only'  => array( 'it' => 'Solo l\'amministratore può cancellare (per un nome offensivo usa "Rifiuta e blocca").',
                                                  'en' => 'Only the administrator can delete (for an offensive nickname use "Refuse and block").'),
                       'mg_approved'    => array( 'it' => 'Nome %s approvato (prima si vedeva come %s)',
@@ -243,37 +245,6 @@ function umgmt_log($action, $login)
     else {
         error_log(sprintf("usermgmt: the log of the actions cannot be written (%s %s)", $action, $login));
     }
-}
-
-/* how many players are checked in the form: counted by the server, as a
-   field sent by the page could be forged */
-function umgmt_checked_count()
-{
-    GLOBAL $_POST;
-
-    $count = 0;
-    foreach (array_keys($_POST) as $key) {
-        if (substr($key, 0, 9) == "f_newuser")
-            $count++;
-    }
-    return ($count);
-}
-
-/* a moderator blocking more than one player at once confirms with his password */
-function umgmt_moder_passwd_ok()
-{
-    GLOBAL $G_dbpfx, $G_umgmt_who, $_POST;
-
-    if (!isset($_POST['f_banpass']) || $_POST['f_banpass'] == "")
-        return (FALSE);
-    if (($bdb = BriskDB::create()) == FALSE)
-        return (FALSE);
-    $sql = sprintf("SELECT pass FROM %susers WHERE login = lower('%s');",
-                   $G_dbpfx, escsql($G_umgmt_who));
-    if (($pass_pg = pg_query($bdb->dbconn->db(), $sql)) == FALSE || pg_num_rows($pass_pg) != 1)
-        return (FALSE);
-    $rec = pg_fetch_object($pass_pg, 0);
-    return (hash_equals((string)$rec->pass, md5($_POST['f_banpass'])));
 }
 
 /* a text of the page in the language of the site ($mlang_umgmt) */
@@ -720,19 +691,22 @@ SELECT usr.*, guar.login AS guar_login
         }
 
         /* the buttons at the right of a row: the same action, on that player only */
-        if (isset($_POST['f_row']) && preg_match('/^(accept|delete|ban)_([0-9]+)$/', $_POST['f_row'], $row_match)) {
+        if (isset($_POST['f_row']) && preg_match('/^(accept|refuse|delete|ban)_([0-9]+)$/', $_POST['f_row'], $row_match)) {
             foreach (array_keys($_POST) as $key) {
                 if (substr($key, 0, 9) == "f_newuser")
                     unset($_POST[$key]);
             }
-            unset($_POST['f_accept'], $_POST['f_delete'], $_POST['f_ban']);
+            unset($_POST['f_accept'], $_POST['f_refuse'], $_POST['f_delete'], $_POST['f_ban']);
             $_POST['f_newuser'.$row_match[2]] = "on";
             $_POST['f_'.$row_match[1]] = "1";
         }
         if (isset($_POST['f_accept'])) {
             $action = "accept";
         }
-        else if (isset($_POST['f_delete'])) {
+        else if (isset($_POST['f_refuse'])) {
+            $action = "refuse";
+        }
+        else if (isset($_POST['f_delete']) && umgmt_admin_only($flags, $status)) {
             $action = "delete";
         }
         else if (isset($_POST['f_ban'])) {
@@ -858,7 +832,7 @@ Saluti e buone partite, mop.<br>', eschtml($usr_obj->login), eschtml($usr_obj->n
                 umgmt_log("accept", $usr_obj->login);
             }
         }
-        else if ($action == "delete") {
+        else if ($action == "refuse" || $action == "delete") {
             foreach($_POST as $key => $value) {
                 if (substr($key, 0, 9) != "f_newuser")
                     continue;
@@ -897,9 +871,9 @@ SELECT usr.*, guar.login AS guar_login
 
                     $usr_obj = pg_fetch_object($usr_pg, 0);
 
-                    /* a moderator refuses the requested nickname, he does not delete */
-                    if ($usr_obj->nick_tmp === NULL
-                        && umgmt_admin_only($flags, $status) == FALSE) {
+                    /* refuse: only a new signup has a nickname to refuse */
+                    if ($action == "refuse" && $usr_obj->nick_tmp === NULL) {
+                        $status .= eschtml(sprintf(umgmt_txt('mg_no_tmp'), $usr_obj->login)) . "<br>";
                         $res = TRUE;
                         break;
                     }
@@ -907,7 +881,7 @@ SELECT usr.*, guar.login AS guar_login
                     /* new signup: the account stays with its temporary nickname, only
                        the chosen one (the login) is refused; the player can ask
                        another one from nickreq.php */
-                    if ($usr_obj->nick_tmp !== NULL) {
+                    if ($action == "refuse") {
                         /* the player keeps entering with the refused nickname, that
                            nobody else can take, until he asks another one from
                            nickreq.php */
@@ -1009,17 +983,11 @@ Saluti e buone partite, mop.', $usr_obj->login);
                         $bdb->transaction('ROLLBACK');
                     break;
                 }
-                if ($usr_obj->nick_tmp === NULL) {
-                    if ($flags & USER_FLAG_TY_ADMIN)
-                        printf("Registration %s for login %s deleted<br>\n", $usr_obj->code, eschtml($usr_obj->login));
-                }
-                else
+                if ($action == "delete")
+                    printf("Registration %s for login %s deleted<br>\n", $usr_obj->code, eschtml($usr_obj->login));
+                else if ($usr_obj->nick_tmp !== NULL)
                     printf("%s<br>\n", eschtml(sprintf(umgmt_txt('mg_refused_ok'), $usr_obj->login, $usr_obj->nick_tmp)));
             }
-        }
-        else if ($action == "ban" && !($flags & USER_FLAG_TY_ADMIN) && umgmt_checked_count() > 1
-                 && umgmt_moder_passwd_ok() == FALSE) {
-            echo eschtml(umgmt_txt('mg_banpass_need')) . "<br>";
         }
         else if ($action == "ban") {
             /* refuse and block (offensive nickname): the account is not deleted
@@ -1097,11 +1065,12 @@ SELECT usr.*, guar.login AS guar_login
                                       $usr_obj->code,
                                       htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_accept_ask'), $usr_obj->login)), ENT_QUOTES),
                                       eschtml(umgmt_txt('mg_accept')));
-                $btn_delete = sprintf("<button type=\"submit\" name=\"f_row\" value=\"delete_%d\"%s>%s</button>",
+                $btn_refuse = sprintf("<button type=\"submit\" name=\"f_row\" value=\"refuse_%d\" onclick=\"return umgmt_reason(this.form, %s);\">%s</button>",
                                       $usr_obj->code,
-                                      ($usr_obj->nick_tmp !== NULL ? sprintf(" onclick=\"return umgmt_reason(this.form, %s);\"",
-                                                                             htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_reason_one'), $usr_obj->login)), ENT_QUOTES)) : ""),
-                                      eschtml(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_delete' : 'mg_refuse')));
+                                      htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_reason_one'), $usr_obj->login)), ENT_QUOTES),
+                                      eschtml(umgmt_txt('mg_refuse')));
+                $btn_delete = sprintf("<button type=\"submit\" name=\"f_row\" value=\"delete_%d\">%s</button>",
+                                      $usr_obj->code, eschtml(umgmt_txt('mg_delete')));
                 $btn_ban = sprintf("<button type=\"submit\" name=\"f_row\" value=\"ban_%d\" onclick=\"return confirm(%s);\">%s</button>",
                                    $usr_obj->code,
                                    htmlspecialchars(json_encode(sprintf(umgmt_txt('mg_ban_ask'), $usr_obj->login)), ENT_QUOTES),
@@ -1116,13 +1085,13 @@ SELECT usr.*, guar.login AS guar_login
                     /* refused nickname: nothing to accept until the player asks another one */
                     $row_btns = $btn_ban;
                 }
-                else if (!($flags & USER_FLAG_TY_ADMIN) && $usr_obj->nick_tmp === NULL) {
-                    /* a moderator does not delete: on an account without a temporary
-                       nickname there is no nickname to refuse, so no button for it */
-                    $row_btns = $btn_accept . " " . $btn_ban;
-                }
                 else {
-                    $row_btns = $btn_accept . " " . $btn_delete . " " . $btn_ban;
+                    /* refuse: only a new signup has a nickname to refuse; delete:
+                       the administrator only */
+                    $row_btns = $btn_accept
+                        . ($usr_obj->nick_tmp !== NULL ? " " . $btn_refuse : "")
+                        . (($flags & USER_FLAG_TY_ADMIN) ? " " . $btn_delete : "")
+                        . " " . $btn_ban;
                 }
 
                 /* the moderators start with nothing checked: a wrong click on the
@@ -1177,7 +1146,7 @@ SELECT usr.*, guar.login AS guar_login
                       }
 
                       /* the buttons at the bottom: a reason only if a new signup is checked,
-                         the old accounts of the administrator are deleted without it */
+                         the others have no nickname to refuse */
                       if (!ask && document.querySelectorAll('input[type=checkbox][name^=f_newuser][data-tmp]:checked').length == 0) {
                           return true;
                       }
@@ -1209,17 +1178,35 @@ SELECT usr.*, guar.login AS guar_login
                       }
                       return confirm(question.replace('%n', checked));
                   }
+                  /* refuse and block more than one player at once: the list of the
+                     names, and a sentence to write instead of a click */
+                  function umgmt_ban(question) {
+                      var boxes = document.querySelectorAll('input[type=checkbox][name^=f_newuser]:checked');
+                      var word = <?php echo json_encode(umgmt_txt('mg_ban_word')); ?>;
+                      var names = [], answer, i;
+
+                      if (!umgmt_ask || boxes.length < 2) {
+                          return umgmt_bulk(question);
+                      }
+                      for (i = 0 ; i < boxes.length ; i++) {
+                          names.push(boxes[i].closest('tr').cells[1].textContent);
+                      }
+                      answer = prompt(<?php echo json_encode(umgmt_txt('mg_ban_sure')); ?>.replace('%n', boxes.length)
+                                      .replace('%s', names.join(', ')).replace('%w', word), '');
+                      return (answer !== null && answer.trim().toLowerCase() == word.toLowerCase());
+                  }
                   </script>
                   <?php echo eschtml(umgmt_txt('mg_checked')); ?>
                   <input type="submit" name="f_accept" value="<?php echo eschtml(umgmt_txt('mg_accept')); ?>"
                          onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_accept')), ENT_QUOTES); ?>);">
-                  <input type="submit" name="f_delete" value="<?php echo eschtml(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_delete' : 'mg_refuse')); ?>"
-                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt(($flags & USER_FLAG_TY_ADMIN) ? 'mg_bulk_delete' : 'mg_bulk_refuse')), ENT_QUOTES); ?>) && umgmt_reason(this.form);">
-                  <input type="submit" name="f_ban" value="<?php echo eschtml(umgmt_txt('mg_ban')); ?>"
-                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_ban')), ENT_QUOTES); ?>);">
-                  <?php if (!($flags & USER_FLAG_TY_ADMIN)) { ?>
-                  <br><?php echo eschtml(umgmt_txt('mg_banpass')); ?> <input type="password" name="f_banpass" autocomplete="current-password">
+                  <input type="submit" name="f_refuse" value="<?php echo eschtml(umgmt_txt('mg_refuse')); ?>"
+                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_refuse')), ENT_QUOTES); ?>) && umgmt_reason(this.form);">
+                  <?php if ($flags & USER_FLAG_TY_ADMIN) { ?>
+                  <input type="submit" name="f_delete" value="<?php echo eschtml(umgmt_txt('mg_delete')); ?>"
+                         onclick="return umgmt_bulk(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_delete')), ENT_QUOTES); ?>);">
                   <?php } ?>
+                  <input type="submit" name="f_ban" value="<?php echo eschtml(umgmt_txt('mg_ban')); ?>"
+                         onclick="return umgmt_ban(<?php echo htmlspecialchars(json_encode(umgmt_txt('mg_bulk_ban')), ENT_QUOTES); ?>);">
                   </form>
                   </body>
                   </html>
