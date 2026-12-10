@@ -23,8 +23,14 @@ cat mani.txt
 
 send() { local T=$1 M=$2
     local S=$(sed -n "${T}p" auth.txt | awk '{print $2}')
+    local DEBUG_TRIGGER=""
+    if [ "${BRISK_XDEBUG:-0}" = "1" ]; then
+        case "$M" in
+            play\|*) DEBUG_TRIGGER="&XDEBUG_TRIGGER=1" ;;
+        esac
+    fi
     $CURL -m 15 -o /dev/null -b "sess=$S; table_idx=$TAB; table_token=$TK; lang=it" \
-      "$B/briskin5/index_wr.php?sess=$S&stp=0&mesg=$(printf '%s' "$M" | sed 's/|/%7C/g')"
+      "$B/briskin5/index_wr.php?sess=$S&stp=0&mesg=$(printf '%s' "$M" | sed 's/|/%7C/g')$DEBUG_TRIGGER"
 }
 
 # indice del bot a cui tocca, 0 se tocca all'umano o a nessuno

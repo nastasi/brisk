@@ -1,0 +1,23 @@
+services:
+  pgadmin:
+    image: dpage/pgadmin4:9
+    entrypoint: ["/bin/sh", "/pgadmin-entrypoint.sh"]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: "${PGADMIN_DEFAULT_EMAIL:?Set PGADMIN_DEFAULT_EMAIL in .env to enable pgAdmin}"
+      PGADMIN_DEFAULT_PASSWORD: "${PGADMIN_DEFAULT_PASSWORD:?Set PGADMIN_DEFAULT_PASSWORD in .env to enable pgAdmin}"
+      PGADMIN_DISABLE_POSTFIX: "true"
+      DB_HOST: "${DB_HOST:?Set DB_HOST in .env}"
+      DB_PORT: "${DB_PORT:?Set DB_PORT in .env}"
+      DB_NAME: "${DB_NAME:?Set DB_NAME in .env}"
+      DB_USER: "${DB_USER:?Set DB_USER in .env}"
+    ports:
+      - "127.0.0.1:${PGADMIN_HOST_PORT:?Set PGADMIN_HOST_PORT in .env to enable pgAdmin}:80"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+      - ./docker/pgadmin-entrypoint.sh:/pgadmin-entrypoint.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgadmin-data:
