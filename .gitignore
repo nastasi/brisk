@@ -5,4 +5,5 @@ web/briskin5/players-corr.php
 .env
 .env.*
 !.env.example
-
+.DS_Store
+.idea/
