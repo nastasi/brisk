@@ -1,9 +1,7 @@
 # Local Docker environment
 
 This Compose setup is for local development only. It starts PostgreSQL,
-PHP-FPM, the Brisk game daemon, and nginx. The web server is available only
-on this computer at <http://localhost:8081/brisk/> and
-<https://localhost:8444/brisk/>.
+PHP-FPM, the Brisk game daemon, and nginx.
 
 The `brisk-img` repository must remain beside this repository so the image
 build can include its assets. Do not expose this development setup to a network
@@ -16,43 +14,78 @@ start the standard services:
 
 ```sh
 cp .env.example .env
+```
+
+Put each generated value in the matching `.env` entry.
+
+```sh
 for key in DB_PASSWORD BRISK_CRYPT_KEY BRISK_ALARM_PASSWORD; do
   printf '%s=' "$key"
   openssl rand -hex 32
 done
+```
+
+Start the stack in detached mode.
+
+```sh
 docker compose up --build -d
 docker compose ps
 docker compose logs -f
 ```
 
-Put each generated value in the matching `.env` entry. The database schema is
-loaded on the first start.
+The database schema is loaded on the first start.
+
+### Connect to the game
+
+Once the containers are running, the game is available only on this computer at:
+
+- <https://localhost:8444/brisk/> (HTTPS self-signed certificate)
+- <http://localhost:8081/brisk/> (HTTP, no certificate)
 
 ## Configure Brisk and PostgreSQL
 
-Database connection settings (`DB_HOST`, `DB_PORT`, `DB_NAME`, and `DB_USER`)
-and the database password are read from `.env`, which is ignored by Git.
-PostgreSQL is also published on `127.0.0.1:5433` for local database tools; set
-`DB_HOST_PORT` in `.env` to choose another host port.
+Set the following values in `.env` before starting the stack. The `.env` file is read by Docker Compose and passed to the containers as environment variables. The
+values are also used to generate the `Etc/brisk_spu.conf.pho` file, which is read by the Brisk application and daemon.
+Brisk reads that generated file rather than `.env` directly.
 
-Brisk application secrets are used at container startup to generate
-`Etc/brisk_spu.conf.pho`, including the `$G_dbauth` connection string used by
-the app and daemon. Brisk reads that generated file rather than `.env`
-directly.
+| Parameter                  | Description                                                                     | Default / notes                                                                                                                             |
+|----------------------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| `DB_HOST`                  | PostgreSQL host used by the containers.                                         | Required; use the Compose service name `db`.                                                                                                |
+| `DB_PORT`                  | PostgreSQL port inside the Docker network.                                      | Required; normally `5432`.                                                                                                                  |
+| `DB_HOST_PORT`             | Host port published for local database tools.                                   | Optional; defaults to `5433` and is bound to this computer only.                                                                            |
+| `DB_NAME`                  | Name of the database used by Brisk.                                             | Required.                                                                                                                                   |
+| `DB_USER`                  | PostgreSQL role used by Brisk.                                                  | Required; created on the first start with an empty database volume.                                                                         |
+| `DB_PASSWORD`              | Password for the `DB_USER` PostgreSQL role.                                     | Required.                                                                                                                                   |
+| `PGADMIN_HOST_PORT`        | Host port used to access pgAdmin.                                               | Required only when starting the optional pgAdmin service; bound to this computer only.                                                      |
+| `PGADMIN_DEFAULT_EMAIL`    | Email used to sign in to pgAdmin.                                               | Required only when starting the optional pgAdmin service; this is not a PostgreSQL username.                                                |
+| `PGADMIN_DEFAULT_PASSWORD` | Password used to sign in to pgAdmin.                                            | Required only when starting the optional pgAdmin service; separate from the PostgreSQL password.                                            |
+| `BRISK_CRYPT_KEY`          | Secret used for Brisk's cryptographic key.                                      | Required; use a strong random value.                                                                                                        |
+| `BRISK_ALARM_PASSWORD`     | Secret used by Brisk for privileged operations and related verification hashes. | Required; use a strong random value.                                                                                                        |
+| `BRISK_ADMIN_LOGIN`        | Login for an optional Brisk administrator account created at startup.           | Optional; configure together with `BRISK_ADMIN_PASSWORD` and `BRISK_ADMIN_EMAIL`.                                                           |
+| `BRISK_ADMIN_PASSWORD`     | Password for the optional Brisk administrator account.                          | Optional; configure all three `BRISK_ADMIN_*` values together.                                                                              |
+| `BRISK_ADMIN_EMAIL`        | Email associated with the optional Brisk administrator account.                 | Optional; configure all three `BRISK_ADMIN_*` values together.                                                                              |
+| `BRISK_PLAYERS_N`          | Number of players per table.                                                    | Defaults to `5`; accepted values are `3` or `5`.                                                                                            |
+| `BRISK_CARD_HAND`          | Number of cards per hand.                                                       | Defaults to `8`; accepted values are `2` through `8`.                                                                                       |
+| `BRISK_CREATE_TEST_USERS`  | Creates the `load001` through `load004` accounts used by the bot test scripts.  | Accepts `true` or `false`; defaults to `false`. Set to `true` before the first database initialization. Their passwords match their logins. |
+| `XDEBUG_MODE`              | Enables or disables Xdebug.                                                     | Defaults to `off`; use `debug` when configuring a debugging session.                                                                        |
 
-To create a Brisk administrator account automatically, set
-`BRISK_ADMIN_LOGIN`, `BRISK_ADMIN_PASSWORD`, and `BRISK_ADMIN_EMAIL` in `.env`.
-If all three are empty, account creation is skipped; if only some are set,
-startup fails. The account is added only if its login does not already exist.
-An existing non-admin account is not promoted, and an existing admin's
-password or email is not changed on later starts. The application uses its
-legacy MD5 password scheme, so use a unique, strong local password.
+#### Brisk administrator account
 
-Set `BRISK_PLAYERS_N` and `BRISK_CARD_HAND` to configure the game. They default
-to 5 players and 8 cards per hand; the installer accepts 3 or 5 players and 2
-through 8 cards. At startup, PHP-FPM applies these settings to the shared web
-volume before the daemon starts. After changing either value, restart the
-stack:
+If all three `BRISK_ADMIN_*` values are empty, account creation is skipped; if
+only some are set, startup fails. The account is added only if its login does
+not already exist. An existing non-admin account is not promoted, and an
+existing admin's password or email is not changed on later starts. The
+application uses its legacy MD5 password scheme, so use a unique, strong local
+password.
+
+#### Brisk game settings
+
+At startup, PHP-FPM applies `BRISK_PLAYERS_N` and `BRISK_CARD_HAND` to the
+shared web volume before the daemon starts.
+
+### Change settings and restart
+
+After changing either value, restart the stack:
 
 ```sh
 docker compose down
@@ -110,6 +143,46 @@ docker compose -f docker-compose.yml -f docker-compose.pgadmin.yml up -d pgadmin
 The last command initializes pgAdmin again using the current `.env`
 credentials. The volume name assumes the default Compose project name `brisk`.
 
+## Test match with bots
+
+The test scripts can seat four bots at table 4 and wait for a fifth, human
+player. Set `BRISK_CREATE_TEST_USERS=true` in `.env` before the first database
+initialization to create the required `load001` through `load004` accounts;
+each account's password is the same as its login. This setting only applies
+when PostgreSQL initializes an empty data volume. For an existing database,
+create the test accounts using the SQL instructions in
+[`test/load/README`](../test/load/README).
+
+On macOS, install GNU coreutils and make its commands available before running
+the scripts:
+
+```sh
+brew install coreutils
+export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+```
+
+From the repository root, start the bots in one terminal:
+
+```sh
+./test/load/sit4.sh 4
+```
+
+When the script reports that the four players are waiting, open
+<https://localhost:8444/brisk/>, sign in with a fifth Brisk account, and join
+table 4. The HTTPS certificate is self-signed; accept the browser warning for
+this local setup.
+
+In a second terminal, start the bot driver:
+
+```sh
+./test/load/play_human.sh 4
+```
+
+The bots pass during the auction and play cards; make the call from the browser
+to continue the hand. When finished, press Ctrl-C in the terminal running
+`sit4.sh`; its cleanup trap stops the background streams. `play_human.sh` exits
+when the hand is done or after its idle timeout; press Ctrl-C to stop it sooner.
+
 ## PHP debugging with PhpStorm
 
 Xdebug is installed in the PHP image but disabled by default. From the
@@ -150,6 +223,8 @@ docker compose down
 ```
 
 Named volumes preserve database data and daemon state between starts.
+
+### Reset the stack
 
 To reset the standard stack from scratch, remove its containers, network, and
 named volumes. **This permanently deletes all local database contents and

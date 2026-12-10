@@ -28,6 +28,7 @@ services:
       POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
       PGPORT: "${DB_PORT:?Set DB_PORT in .env}"
       PFX: bsk_
+      BRISK_CREATE_TEST_USERS: "${BRISK_CREATE_TEST_USERS:-false}"
     ports:
       - "127.0.0.1:${DB_HOST_PORT:-5433}:${DB_PORT:?Set DB_PORT in .env}"
     volumes:
